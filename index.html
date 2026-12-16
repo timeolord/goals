@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>goals</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f2ed;
+    --card: #ffffff;
+    --ink: #1d1d1b;
+    --muted: #6f6c66;
+    --line: #dedad2;
+    --accent: #c0504d;
+    --now: #bfe3b4;
+    --goal: #bcd7f0;
+    --done: #d8d8d8;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 14px/1.45 Inter, system-ui, sans-serif; overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  /* the lock screen */
+  #gate { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; }
+  #gate form { width: min(340px, 100%); display: grid; gap: 12px; }
+  #gate h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+  #gate input[type=password] { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #gate label { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+  #gate button { padding: 10px 12px; border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); font-weight: 600; cursor: pointer; }
+  #gate button:disabled { opacity: .6; cursor: progress; }
+  #gate .error { color: var(--accent); min-height: 1.4em; margin: 0; }
+
+  /* the graph and its panel */
+  #app { position: fixed; inset: 0; display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  #bar h1 { margin: 0 4px 0 0; font-size: 16px; font-weight: 600; }
+  #search { flex: 1; min-width: 120px; max-width: 320px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  #bar > button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; white-space: nowrap; }
+  .seg { display: inline-flex; flex-shrink: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
+  .seg button { border: 0; padding: 6px 9px; background: none; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  #saving { flex: 1 1 100%; order: 9; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+  #saving:empty { display: none; }
+  #saving.bad { color: var(--accent); }
+  #main { position: relative; display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  #canvas { position: relative; min-height: 0; background: #fbfaf7; }
+  #hint { position: absolute; z-index: 1; left: 12px; bottom: 12px; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--bg); font-size: 13px; pointer-events: none; }
+  #panel { overflow-y: auto; border-left: 1px solid var(--line); background: var(--bg); padding: 16px; }
+  @media (max-width: 760px) {
+    #main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    #panel { border-left: 0; border-top: 1px solid var(--line); max-height: 42vh; }
+    #bar h1 { display: none; }
+    #search { flex-basis: 100%; max-width: none; }
+  }
+
+  /* panel contents */
+  #panel h2 { margin: 0 0 6px; font-size: 17px; line-height: 1.3; font-weight: 600; }
+  #panel h3 { margin: 18px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
+  #panel .path { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+  #panel .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .chip { display: inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 12px; }
+  .chip.s-now { background: var(--now); border-color: #9fcb92; }
+  .chip.s-goal { background: var(--goal); border-color: #98bde0; }
+  .chip.s-done { background: var(--done); }
+  .chip.s-later { border-style: dashed; }
+  .chip.late { color: var(--accent); border-color: var(--accent); }
+  #panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  #panel li button { width: 100%; text-align: left; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); cursor: pointer; display: flex; gap: 8px; justify-content: space-between; }
+  #panel li button:hover { border-color: var(--muted); }
+  #panel li .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #panel li .pri { font-weight: 600; }
+  #panel .empty { color: var(--muted); }
+  #panel .edit { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; }
+  #panel .edit > label { color: var(--muted); font-size: 12px; }
+  #panel .edit .seg { justify-self: start; }
+  #panel .row { display: flex; gap: 6px; min-width: 0; }
+  #panel input, #panel textarea, #panel select { min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+  #panel .row input, #panel .row select { flex: 1; }
+  #panel textarea { display: block; width: 100%; margin-bottom: 6px; resize: vertical; }
+  #panel form button, #panel .actions button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); cursor: pointer; }
+  #panel form.add { display: flex; gap: 6px; margin-top: 12px; }
+  #panel form.add input { flex: 1; }
+  #panel form.new { display: grid; gap: 8px; }
+  #panel .actions { display: flex; gap: 6px; margin-top: 14px; }
+  #panel .danger { color: var(--accent); }
+  #panel li.link { display: flex; gap: 4px; }
+  #panel li.link > button[data-go] { flex: 1; min-width: 0; }
+  #panel li.link > .x { flex: 0 0 auto; width: 30px; justify-content: center; padding: 0; color: var(--muted); }
+  #panel li.link > .x:hover { color: var(--accent); border-color: var(--accent); }
+  #panel form.pick { margin-top: 6px; }
+  #panel.busy { pointer-events: none; opacity: .6; }
+  .dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; vertical-align: 0; }
+  .ring { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 50%; vertical-align: -1px; background: #fff; }
+  #panel .legend { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <form id="unlock" autocomplete="on">
+    <h1>goals</h1>
+    <input type="text" name="username" value="goals" autocomplete="username" hidden>
+    <input id="password" type="password" autocomplete="current-password" placeholder="password" required autofocus>
+    <label><input id="remember" type="checkbox"> remember on this device</label>
+    <button id="go" type="submit">unlock</button>
+    <p class="error" id="error"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <div id="bar">
+    <h1>goals</h1>
+    <input id="search" type="search" placeholder="search">
+    <div class="seg" id="mode" role="group" aria-label="which tasks to show">
+      <button type="button" data-mode="all">all</button>
+      <button type="button" data-mode="open">open</button>
+      <button type="button" data-mode="done">done</button>
+    </div>
+    <div class="seg" id="tools" role="group" aria-label="edit the graph">
+      <button type="button" data-tool="add">add</button>
+      <button type="button" data-tool="link">link</button>
+      <button type="button" data-tool="move">move</button>
+    </div>
+    <button id="fit" type="button">fit</button>
+    <button id="lock" type="button">lock</button>
+    <span id="saving" role="status"></span>
+  </div>
+  <div id="main">
+    <div id="canvas"><div id="hint" hidden></div><div id="graph" style="position:absolute;inset:0"></div></div>
+    <aside id="panel"></aside>
+  </div>
+</div>
+
+<script>
+// unlocking. goals.enc.json holds only the github token and where the org files are, sealed by
+// encrypt.zig. the key comes
+// from the password with pbkdf2, the same salt and rounds the file says it used
+const stored_key = 'goals.key';
+const $ = id => document.getElementById(id);
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const base64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+
+const derive = async (sealed, password) => crypto.subtle.deriveKey(
+  { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(sealed.salt), iterations: sealed.rounds },
+  await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']),
+  { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+
+const unseal = async (sealed, key) => JSON.parse(new TextDecoder().decode(
+  await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(sealed.nonce) }, key, bytes(sealed.sealed))));
+
+const remembered = () => { try { return JSON.parse(localStorage.getItem(stored_key)); } catch { return null; } };
+const remember = async (sealed, key) => {
+  try { localStorage.setItem(stored_key, JSON.stringify({ salt: sealed.salt, rounds: sealed.rounds, key: base64(await crypto.subtle.exportKey('raw', key)) })); } catch {}
+};
+const forget = () => { try { localStorage.removeItem(stored_key); } catch {} };
+
+const load_sealed = async () => {
+  const res = await fetch('goals.enc.json', { cache: 'no-store' });
+  if (!res.ok) throw new Error('could not fetch goals.enc.json (' + res.status + ')');
+  return res.json();
+};
+
+// a remembered key only fits if the salt and rounds havent changed since
+const try_remembered = async sealed => {
+  const saved = remembered();
+  if (!saved || saved.salt !== sealed.salt || saved.rounds !== sealed.rounds) return null;
+  try {
+    return await unseal(sealed, await crypto.subtle.importKey('raw', bytes(saved.key), 'AES-GCM', false, ['decrypt']));
+  } catch { forget(); return null; }
+};
+
+// the form is caught straight away, a submit before the file loads would otherwise reload the page
+const start = async () => {
+  const loading = load_sealed();
+  const fail = e => { $('error').textContent = e.message; $('go').disabled = false; };
+  $('unlock').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('go').disabled = true;
+    $('error').textContent = '';
+    let sealed, data;
+    try { sealed = await loading; } catch (e) { return fail(e); }
+    try {
+      const key = await derive(sealed, $('password').value);
+      data = await unseal(sealed, key);
+      if ($('remember').checked) await remember(sealed, key);
+    } catch { return fail(new Error('wrong password')); }
+    open_goals(data).catch(fail);
+  });
+  const sealed = await loading.catch(fail);
+  const data = sealed && await try_remembered(sealed);
+  if (data) open_goals(data).catch(fail);
+};
+
+// reading the org files. goals.org comes straight from the notes repo and the rest from their own
+// repos, like nucleofuge's todo.org, and goals.zig, built to webassembly, reads them all as one
+// into the same info todoist.fish works from. texts holds each file's text in github.files order
+
+let github, zig, texts = [];
+
+const load_zig = async () => (await WebAssembly.instantiateStreaming(fetch('goals.wasm'))).instance.exports;
+
+// the files go in joined by zero bytes, which wasm.zig splits them on
+const info_of = orgs => {
+  const input = new TextEncoder().encode(orgs.join('\0'));
+  const ptr = zig.alloc(input.length);
+  new Uint8Array(zig.memory.buffer, ptr, input.length).set(input);
+  const n = zig.info(ptr, input.length);
+  zig.free(ptr, input.length);
+  if (!n) throw new Error('goals.zig could not read the org files');
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(zig.memory.buffer, zig.result_ptr(), n)));
+};
+
+const github_file = (f, method, body) => fetch(
+  `https://api.github.com/repos/${github.files[f].repo}/contents/${github.files[f].path}${method === 'GET' ? '?ref=main' : ''}`, {
+    method, cache: 'no-store', body: body && JSON.stringify(body),
+    headers: { Authorization: `Bearer ${github.token}`, Accept: 'application/vnd.github+json' },
+  });
+
+const from_base64 = s => new TextDecoder().decode(bytes(s.replace(/\s/g, '')));
+const to_base64 = s => {
+  const b = new TextEncoder().encode(s);
+  let out = '';
+  for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(out);
+};
+
+const file_name = f => github.files[f].path;
+const read_file = async f => {
+  const got = await github_file(f, 'GET');
+  if (!got.ok) throw new Error(`github said ${got.status} reading ${github.files[f].name}'s ${file_name(f)}`);
+  const file = await got.json();
+  return { text: from_base64(file.content), sha: file.sha };
+};
+
+// every edit is a function from one org file's lines to new lines, run on the newest copy right
+// before a compare and swap. so it lands on top of whatever todoist or a machine wrote first, and
+// if one sneaks in between the read and the write it just runs again on their version
+const edit_file = async (f, message, change) => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const file = await read_file(f);
+    const next = change(file.text.split('\n')).join('\n');
+    if (next === file.text) return next;
+    const put = await github_file(f, 'PUT', { message, content: to_base64(next), sha: file.sha, branch: 'main' });
+    if (put.ok) return next;
+    if (put.status !== 409 && put.status !== 422) throw new Error(`github said ${put.status} saving ${file_name(f)}`);
+  }
+  throw new Error(`${file_name(f)} kept changing under it, try again`);
+};
+
+// the states a file takes from its #+todo line, so a file without SOMEDAY isnt offered it. only
+// the ones goals.zig knows, and all of them when there is no such line
+const states_of = f => {
+  const line = texts[f].match(/^#\+todo:(.*)$/im);
+  const own = line ? line[1].split(/\s+/).filter(w => states.includes(w)) : [];
+  return own.length ? own : states;
+};
+
+// editing the org text. headings are read the same way goals.zig reads them
+
+const states = ['TODO', 'NEXT', 'SOMEDAY', 'DONE'];
+const read_heading = line => {
+  const m = line.match(/^(\*+) (.*)$/);
+  if (!m || !m[2].trim()) return null;
+  let t = m[2].trim(), tags = '';
+  const at = t.lastIndexOf(' '), last = t.slice(at + 1);
+  if (at >= 0 && last.length > 2 && last.startsWith(':') && last.endsWith(':')) { tags = last; t = t.slice(0, at).trim(); }
+  const word = t.split(' ')[0];
+  const state = states.includes(word) ? word : '';
+  let title = state ? t.slice(word.length).trim() : t, priority = '';
+  if (title.length > 4 && title.startsWith('[#') && title[3] === ']') { priority = title[2]; title = title.slice(4).trim(); }
+  return { level: m[1].length, state, priority, title, tags };
+};
+const write_heading = h => ['*'.repeat(h.level), h.state, h.priority && `[#${h.priority}]`, h.title, h.tags].filter(Boolean).join(' ');
+
+// a heading is found by its :ID: when it has one, so renames and moves made anywhere dont lose
+// it, and by its path otherwise. this gives its line, where its own text stops and where
+// everything inside it stops
+const id_line = /^\s*:ID:\s*(\S+)\s*$/;
+const locate = (lines, target) => {
+  const stack = [];
+  let found = -1;
+  for (let i = 0, heading = -1; i < lines.length && found < 0; i++) {
+    const h = read_heading(lines[i]);
+    if (h) {
+      heading = i;
+      while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
+      stack.push(h);
+      if (!target.id && stack.map(s => s.title).join(' > ') === target.path) found = i;
+    } else if (target.id && heading >= 0 && lines[i].match(id_line)?.[1] === target.id) found = heading;
+  }
+  if (found < 0) throw new Error('that heading is gone from its file, it was probably deleted somewhere else');
+  const h = read_heading(lines[found]);
+  const next = stop => { for (let j = found + 1; j < lines.length; j++) { const o = read_heading(lines[j]); if (o && stop(o)) return j; } return lines.length; };
+  return { at: found, heading: h, own_end: next(() => true), end: next(o => o.level <= h.level) };
+};
+
+// back past blank lines, so new text goes before the gap that separates headings
+const before_gap = (lines, from, floor) => { while (from > floor && !lines[from - 1].trim()) from--; return from; };
+const prose = line => { const t = line.trim(); return t.length > 0 && t[0] !== ':' && !/^(DEADLINE|SCHEDULED|CLOSED):/.test(t); };
+const weekday = date => new Date(date + 'T00:00').toLocaleDateString('en', { weekday: 'short' });
+const own = (s, i) => i > s.at && i < s.own_end;
+
+// the :ID: goes in the property drawer, right after the heading and its planning line
+const drawer_with = id => [':PROPERTIES:', `:ID: ${id}`, ':END:'];
+const give_id = (lines, s, id) => {
+  const out = [...lines];
+  let at = s.at + 1;
+  if (at < s.own_end && /^\s*(DEADLINE|SCHEDULED|CLOSED):/.test(out[at])) at++;
+  if (at < s.own_end && out[at].trim() === ':PROPERTIES:') out.splice(at + 1, 0, `:ID: ${id}`);
+  else out.splice(at, 0, ...drawer_with(id));
+  return out;
+};
+
+// runs an edit on a heading by its :ID:, giving it one first if it has none yet. categories are
+// left without one and found by path
+const target_of = key => ({ id: items[key].id, path: items[key].full });
+const with_id = (key, edit) => lines => {
+  const t = target_of(key);
+  if (t.id || items[key].status === 'category') return edit(t)(lines);
+  const s = locate(lines, t);
+  const has = lines.slice(s.at + 1, s.own_end).map(l => l.match(id_line)?.[1]).find(Boolean);
+  const id = has || crypto.randomUUID();
+  return edit({ id, path: t.path })(has ? lines : give_id(lines, s, id));
+};
+
+const set_heading = (target, change) => lines => {
+  const s = locate(lines, target);
+  return lines.map((l, i) => i === s.at ? write_heading({ ...s.heading, ...change }) : l);
+};
+
+const set_deadline = (target, date) => lines => {
+  const s = locate(lines, target), out = [...lines];
+  const stamp = date ? `DEADLINE: <${date} ${weekday(date)}>` : '';
+  const k = out.findIndex((l, i) => own(s, i) && /DEADLINE: <[^>]*>/.test(l));
+  if (k < 0) { if (date) out.splice(s.at + 1, 0, stamp); return out; }
+  const line = out[k].replace(/DEADLINE: <[^>]*>/, stamp).replace(/\s+$/, '');
+  line.trim() ? (out[k] = line) : out.splice(k, 1);
+  return out;
+};
+
+// keeps the planning line and drawers and swaps everything else under the heading for the text
+const set_body = (target, body) => lines => {
+  const s = locate(lines, target);
+  const tail = before_gap(lines, s.own_end, s.at + 1);
+  const kept = lines.slice(s.at + 1, tail).filter(l => l.trim() && !prose(l));
+  // a line starting with a star would turn into a heading
+  const add = body.trim() ? body.replace(/\s+$/, '').split('\n').map(l => l.replace(/^\*/, ' *')) : [];
+  return [...lines.slice(0, s.at + 1), ...kept, ...add, ...lines.slice(tail)];
+};
+
+// new headings get their :ID: straight away
+const add_child = (target, title, id) => lines => {
+  const s = locate(lines, target), out = [...lines];
+  out.splice(before_gap(lines, s.end, s.at + 1), 0, write_heading({ level: s.heading.level + 1, state: 'TODO', priority: '', title, tags: '' }), ...drawer_with(id));
+  return out;
+};
+
+// adds or takes away an id in the heading's :BLOCKER: ids(...), which goals.zig reads as a blocker
+const set_blocker = (target, blocker, add) => lines => {
+  const s = locate(lines, target), out = [...lines];
+  const k = out.findIndex((l, i) => own(s, i) && /^\s*:BLOCKER:/.test(l));
+  const ids = k < 0 ? [] : out[k].replace(/^\s*:BLOCKER:\s*/, '').replace(/^ids\(/, '').replace(/\)\s*$/, '').split(/[\s"]+/).filter(Boolean);
+  const next = add ? [...new Set([...ids, blocker])] : ids.filter(x => x !== blocker);
+  const line = next.length ? `:BLOCKER: ids(${next.join(' ')})` : null;
+  if (k >= 0) { line ? (out[k] = line) : out.splice(k, 1); return out; }
+  if (!line) return out;
+  const end = out.findIndex((l, i) => own(s, i) && l.trim() === ':END:');
+  if (end < 0) throw new Error('that heading has no property drawer to put the blocker in');
+  out.splice(end, 0, line);
+  return out;
+};
+
+// moves a heading and everything inside it to the end of another heading, stars and all
+const move_under = (target, parent) => lines => {
+  const s = locate(lines, target), cut = before_gap(lines, s.end, s.at + 1);
+  const p = locate(lines, parent);
+  if (p.at >= s.at && p.at < s.end) throw new Error('cant move something inside itself');
+  const shift = p.heading.level + 1 - s.heading.level;
+  const block = lines.slice(s.at, cut).map(l => { const h = read_heading(l); return h ? write_heading({ ...h, level: h.level + shift }) : l; });
+  const rest = [...lines.slice(0, s.at), ...lines.slice(cut)];
+  const q = locate(rest, parent);
+  rest.splice(before_gap(rest, q.end, q.at + 1), 0, ...block);
+  return rest;
+};
+
+// takes a property out of the heading's drawer, and the drawer too if nothing is left in it
+const drop_property = (target, property) => lines => {
+  const s = locate(lines, target), out = [...lines];
+  const k = out.findIndex((l, i) => own(s, i) && l.trim().startsWith(`:${property}:`));
+  if (k < 0) return out;
+  out.splice(k, 1);
+  if (out[k - 1]?.trim() === ':PROPERTIES:' && out[k]?.trim() === ':END:') out.splice(k - 1, 2);
+  return out;
+};
+
+// a parent with :ORDERED: makes each of its steps wait on the one before. to change just one of
+// those, the order is written out as plain :BLOCKER:s first and :ORDERED: comes off. ids gets
+// every step's :ID: so the caller can name them
+const unorder = (parent, ids) => lines => {
+  const steps = items[parent].children.filter(k => items[k].after);
+  let out = lines;
+  for (const k of new Set(steps.flatMap(k => [items[k].after, k]))) out = with_id(k, t => l => { ids[k] = t.id; return l; })(out);
+  for (const k of steps) out = set_blocker({ id: ids[k] }, ids[items[k].after], true)(out);
+  return drop_property(target_of(parent), 'ORDERED')(out);
+};
+
+const delete_heading = target => lines => {
+  const s = locate(lines, target);
+  if (s.end !== s.own_end) throw new Error('it still has tasks inside it, move or delete those first');
+  return [...lines.slice(0, s.at), ...lines.slice(before_gap(lines, s.end, s.at + 1))];
+};
+
+// the model. info is keyed by item number, which shifts whenever a heading is added, so
+// everything here is keyed by :ID: instead, or by path for the few headings without one
+
+let items = {};
+
+const build = info => {
+  const key_of = {}, out = {};
+  const full = i => info[i].path ? `${info[i].path} > ${info[i].title}` : info[i].title;
+  for (const i of Object.keys(info)) {
+    let key = info[i].id || 'path:' + full(i);
+    while (out[key]) key += '+';
+    key_of[i] = key;
+    out[key] = { ...info[i], key, full: full(i) };
+  }
+  // every file after goals.org gets a hub of its own, holding its top level headings, so its
+  // categories hang together instead of sitting beside goals.org's own. the hub is only on the
+  // page, it isnt a heading in the file and cant be edited
+  const hub = f => 'file:' + f;
+  github.files.slice(1).forEach((file, n) => out[hub(n + 1)] = { title: file.name, path: '', category: file.name, status: 'category', state: 'none',
+    deadline: '', priority: '', body: '', parent: null, blockers: [], after: null, categories: [], id: '', file: n + 1, key: hub(n + 1), full: file.name, hub: true });
+  for (const it of Object.values(out)) {
+    if (it.hub) continue;
+    it.parent = it.parent === null ? (it.file ? hub(it.file) : null) : key_of[it.parent];
+    it.blockers = it.blockers.map(i => key_of[i]);
+    it.after = it.after === null ? null : key_of[it.after];
+    it.categories = [...it.categories.map(i => key_of[i]), ...(it.file ? [hub(it.file)] : [])];
+  }
+  const up = key => out[key].parent ? [out[key].parent, ...up(out[key].parent)] : [];
+  for (const it of Object.values(out)) {
+    it.children = Object.values(out).filter(o => o.parent === it.key).map(o => o.key);
+    it.unblocks = Object.values(out).filter(o => o.blockers.includes(it.key) || o.after === it.key).map(o => o.key);
+    // only the most specific categories, so a task in video ideas isnt painted as creativity too
+    const all = it.categories;
+    it.categories = all.filter(c => !all.some(d => d !== c && up(d).includes(c)));
+  }
+  return out;
+};
+
+const blocked_by = it => [...(it.after ? [it.after] : []), ...it.blockers];
+const descendants = key => items[key].children.reduce((n, k) => n + 1 + descendants(k), 0);
+const ancestors = key => items[key].parent ? [items[key].parent, ...ancestors(items[key].parent)] : [];
+
+// the graph, laid out by springs and drawn by vis-network
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// category colors as tree colors (tennekes and de jonge 2014): the top level categories split the
+// hue wheel evenly, each one's children split the middle of its slice, and every level down is
+// lighter and greyer. siblings step their lightness too, since a slice shared by many is narrow
+const oklch_hex = (l, c, h) => {
+  const a = c * Math.cos(h * Math.PI / 180), b = c * Math.sin(h * Math.PI / 180);
+  const [x, y, z] = [l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.2914855480 * b].map(v => v ** 3);
+  const linear = [4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z, -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z, -0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z];
+  const gamma = v => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  return '#' + linear.map(v => Math.round(255 * Math.min(1, Math.max(0, gamma(v)))).toString(16).padStart(2, '0')).join('');
+};
+const tree_colors = () => {
+  const out = {};
+  const kids = key => Object.values(items).filter(o => o.status === 'category' && o.parent === key).map(o => o.key);
+  const split = (keys, from, width, depth) => keys.forEach((key, n) => {
+    const slice = width / keys.length, start = from + n * slice;
+    out[key] = oklch_hex(Math.min(0.62 + 0.07 * depth, 0.76) + (depth ? [0, -0.05, 0.05][n % 3] : 0), Math.max(0.15 - 0.03 * depth, 0.08), start + slice / 2);
+    split(kids(key), start + slice * 0.1, slice * 0.8, depth + 1);
+  });
+  split(kids(null), 25, 360, 0);
+  return out;
+};
+// the fill is the categories, one slice each, and the ring is the status
+const ring = {
+  'can do now': { border: '#3f9a3a', width: 3.5 },
+  'whole goal': { border: '#3a78c2', width: 3.5 },
+  'waiting on something': { border: '#8f8b84', width: 1.5 },
+  'done': { border: '#b0aca5', width: 1.5 },
+  'later': { border: '#b0aca5', width: 1.5 },
+};
+const faded = it => ['done', 'later'].includes(it.status);
+const no_fill = 'rgba(0,0,0,0)';
+// every category's color, and each task's size and ring, filled in by render for paint
+let tint = {}, radius = {}, rings = {}, hovered = null;
+
+let network, nodes, edges, lit = null, selected = null;
+const placed = {};
+const stored_mode = 'goals.mode';
+let mode = (() => { try { return localStorage.getItem(stored_mode) || 'all'; } catch { return 'all'; } })();
+const shown = key => mode === 'all' || items[key].status === 'category' || (items[key].status === 'done') === (mode === 'done');
+const dim = key => lit && !lit.has(key);
+// the closest heading above it that the filter shows, so a done task under an open one still
+// hangs off the graph in done mode
+const shown_parent = key => { const p = items[key].parent; return p === null ? null : shown(p) ? p : shown_parent(p); };
+const on_graph = key => nodes && nodes.get(key);
+
+// categories are solid hubs vis draws in their own color. tasks are left invisible to vis, which
+// only uses them for layout, clicks and where edges end, and paint draws them itself
+const node_of = it => {
+  const category = it.status === 'category';
+  const own = tint[it.key];
+  const fill = category ? own : no_fill;
+  const look = category ? { border: own, width: 0 } : ring[it.status];
+  const edge = category ? look.border : no_fill;
+  const top = it.priority === 'A' && !faded(it);
+  const size = category ? 22 : 7 + 3 * Math.sqrt(descendants(it.key));
+  radius[it.key] = size;
+  rings[it.key] = look;
+  return {
+    id: it.key,
+    // labels are drawn on the canvas, not put in the page, so they need no escaping. html mode
+    // is only there for the bold
+    label: top ? `<b>${it.title}</b>` : it.title,
+    title: it.full,
+    shape: 'dot',
+    size,
+    color: { background: fill, border: edge, highlight: { background: fill, border: category ? '#c0504d' : no_fill }, hover: { background: fill, border: category ? '#1d1d1b' : no_fill } },
+    borderWidth: look.width,
+    borderWidthSelected: 3.5,
+    shapeProperties: { borderDashes: it.status === 'later' ? [3, 3] : false },
+    font: { face: 'Inter', multi: top ? 'html' : false, size: category ? 17 : 12, color: category ? own : faded(it) ? '#8a867f' : '#1d1d1b', strokeWidth: 3, strokeColor: '#fbfaf7' },
+    widthConstraint: { maximum: 170 },
+    opacity: dim(it.key) ? 0.15 : 1,
+  };
+};
+
+const edges_of = it => [
+  ...(shown_parent(it.key) ? [(p => ({ id: `parent:${it.key}`, from: it.key, to: p, kind: 'parent', color: { color: '#d6d2ca' }, width: 1, length: items[p].status === 'category' ? 140 : 70 }))(shown_parent(it.key))] : []),
+  // ordered steps and :BLOCKER:s are the same thing to the page, one task blocking another
+  ...blocked_by(it).filter(shown).map(b => ({ id: `block:${b}>${it.key}`, from: b, to: it.key, kind: 'block', arrows: 'to', dashes: true, color: { color: '#c0504d', highlight: '#c0504d' }, width: 1.3 })),
+].map(e => ({ ...e, color: { ...e.color, opacity: lit && !(lit.has(e.from) && lit.has(e.to)) ? 0.1 : 1 } }));
+
+const options = {
+  layout: { randomSeed: 7, improvedLayout: false },
+  physics: {
+    solver: 'forceAtlas2Based',
+    forceAtlas2Based: { gravitationalConstant: -45, centralGravity: 0.008, springLength: 70, springConstant: 0.06, avoidOverlap: 0.5 },
+    stabilization: { iterations: 400, fit: true },
+  },
+  interaction: { hover: true, tooltipDelay: 300 },
+  edges: { smooth: false, selectionWidth: 1.5 },
+  manipulation: {
+    enabled: false,
+    addNode: (data, done) => { done(null); tool(null); new_task_form({ x: data.x, y: data.y }); },
+    addEdge: (data, done) => {
+      done(null);
+      const t = current_tool;
+      tool(null);
+      if (data.from !== data.to) t === 'move' ? move(data.from, data.to) : link(data.from, data.to);
+    },
+  },
+};
+
+// updates the graph in place, so nodes that stay keep their place and new ones start next to
+// their parent, or wherever add was clicked. tasks the filter hides are taken off the graph
+// altogether rather than hidden, hidden nodes would still push the rest around
+const render = () => {
+  tint = tree_colors();
+  const positions = network ? network.getPositions() : {};
+  const visible = Object.values(items).filter(it => shown(it.key));
+  const next_nodes = visible.map(it => {
+    const n = node_of(it);
+    const near = nodes && !nodes.get(it.key) && (placed[it.key] || positions[shown_parent(it.key)]);
+    if (near) Object.assign(n, placed[it.key] ? { x: near.x, y: near.y } : { x: near.x + 20 * Math.random() - 10, y: near.y + 30 });
+    return n;
+  });
+  const next_edges = visible.flatMap(edges_of);
+  if (!network) {
+    nodes = new vis.DataSet(next_nodes);
+    edges = new vis.DataSet(next_edges);
+    network = new vis.Network($('graph'), { nodes, edges }, options);
+    wire_network();
+    return;
+  }
+  const sync = (set, next) => {
+    const keep = new Set(next.map(x => x.id));
+    set.remove(set.getIds().filter(id => !keep.has(id)));
+    set.update(next);
+  };
+  sync(nodes, next_nodes);
+  sync(edges, next_edges);
+};
+
+// new text for the org files: parse them, rebuild the model and redraw. a heading that just got
+// its :ID: changes key, so the selection follows it by path
+const apply = orgs => {
+  const was = selected && items[selected] && label(selected);
+  texts = orgs;
+  items = build(info_of(orgs));
+  if (selected && !items[selected]) selected = by_label(was) ?? null;
+  render();
+  current();
+};
+
+// goals.org has to load, the others are left out for now when they cant, so a token missing one
+// repo doesnt lock the whole page
+const open_goals = async data => {
+  github = data.github;
+  zig = await load_zig();
+  const read = await Promise.allSettled(github.files.map((_, f) => read_file(f)));
+  if (read[0].status === 'rejected') throw read[0].reason;
+  const missing = read.flatMap((r, f) => r.status === 'rejected' ? [r.reason.message] : []);
+  github = { ...github, files: github.files.filter((_, f) => read[f].status === 'fulfilled') };
+  $('gate').hidden = true;
+  $('app').hidden = false;
+  wire_bar();
+  apply(read.filter(r => r.status === 'fulfilled').map(r => r.value.text));
+  if (missing.length) flash('left out: ' + missing.join(', '));
+};
+
+// saving. one edit at a time, each one a commit to the file it changes, in that file's repo
+
+let queue = Promise.resolve();
+const save = (f, message, change, after = () => {}) => queue = queue.then(async () => {
+  $('saving').className = '';
+  $('saving').textContent = 'saving';
+  $('panel').classList.add('busy');
+  try {
+    const next = await edit_file(f, message, change);
+    apply(texts.map((t, g) => g === f ? next : t));
+    after();
+    $('saving').textContent = 'saved';
+    setTimeout(() => $('saving').textContent === 'saved' && ($('saving').textContent = ''), 2000);
+  } catch (e) {
+    $('saving').className = 'bad';
+    $('saving').textContent = 'not saved: ' + e.message;
+  }
+  $('panel').classList.remove('busy');
+  current();
+});
+
+const name = key => `"${items[key].title}"`;
+// what a heading is called in pickers, its file first when that isnt goals.org
+const label = key => (items[key].file ? github.files[items[key].file].name + ': ' : '') + items[key].full;
+const by_label = text => Object.keys(items).find(k => label(k) === text);
+const file_of = key => items[key].file;
+const page = ' from the goals page';
+const flash = message => { $('saving').className = 'bad'; $('saving').textContent = message; };
+
+// both ends of a blocker need an :ID:, the blocker so it can be named and the blocked one so it
+// has a drawer to name it in. both have to be in the same file, a blocker naming another file's
+// :ID: would break that file's own tools, like nucleofuge's zig build roadmap and todoist.fish
+const link = (from, to) => {
+  if ([from, to].some(k => items[k].status === 'category')) return flash('categories cant block or be blocked, link two tasks');
+  if (file_of(from) !== file_of(to)) return flash('only tasks in the same file can block each other');
+  save(file_of(to), `make ${name(from)} block ${name(to)}${page}`, lines => {
+    let blocker = null;
+    const named = with_id(from, t => l => { blocker = t.id; return l; })(lines);
+    return with_id(to, t => set_blocker(t, blocker, true))(named);
+  });
+};
+
+const unlink = (from, to, after = clear) => {
+  const ordered = items[to].after === from;
+  // a :BLOCKER: names the blocker by its :ID:, so only the blocked one might still need one
+  const change = ordered
+    ? lines => {
+      const ids = {};
+      const out = unorder(items[to].parent, ids)(lines);
+      return set_blocker({ id: ids[to] }, ids[from], false)(out);
+    }
+    : with_id(to, t => set_blocker(t, items[from].id, false));
+  save(file_of(to), `stop ${name(from)} blocking ${name(to)}${page}`, change, after);
+};
+
+const move = (key, parent) => {
+  if (items[parent].hub) return flash('move it under one of the headings inside that file');
+  if (items[key].status === 'category') return flash('categories stay where they are, move the tasks in them');
+  if (items[key].parent === parent) return;
+  if (file_of(key) !== file_of(parent)) return flash('tasks can only move within their own file');
+  selected = key;
+  save(file_of(key), `move ${name(key)} under ${name(parent)}${page}`, with_id(key, t => move_under(t, target_of(parent))), () => select(selected));
+};
+
+const add = (parent, title, at) => {
+  const id = crypto.randomUUID();
+  if (at) placed[id] = at;
+  save(file_of(parent), `add "${title}" under ${name(parent)}${page}`, with_id(parent, t => add_child(t, title, id)), () => select(id));
+};
+
+const remove = key => {
+  if (items[key].children.length) return flash('it still has tasks inside it, move or delete those first');
+  if (!confirm(`delete "${items[key].title}" from ${file_name(file_of(key))}?`)) return;
+  save(file_of(key), `delete ${name(key)}${page}`, with_id(key, t => delete_heading(t)), clear);
+};
+
+// the toolbar: filter, search, the three edit tools, fit and lock
+
+let current_tool = null;
+const hints = { add: 'click empty space to put a new task there', link: 'drag from a task to the one it blocks', move: 'drag a task onto its new parent' };
+const tool = which => {
+  current_tool = which;
+  for (const b of $('tools').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.tool === which));
+  $('hint').hidden = !which;
+  $('hint').textContent = which ? hints[which] + ', esc to stop' : '';
+  if (!network) return;
+  network.disableEditMode();
+  if (which === 'add') network.addNodeMode();
+  if (which === 'link' || which === 'move') network.addEdgeMode();
+};
+
+const paint_mode = () => { for (const b of $('mode').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); };
+
+const wire_bar = () => {
+  for (const b of $('mode').querySelectorAll('button')) b.onclick = () => {
+    if (b.dataset.mode === mode) return;
+    mode = b.dataset.mode;
+    try { localStorage.setItem(stored_mode, mode); } catch {}
+    paint_mode();
+    render();
+    current();
+    // the tasks coming in settle around the ones that stayed, then it all comes into view
+    network.once('stabilized', () => network.fit({ animation: true }));
+  };
+  paint_mode();
+  for (const b of $('tools').querySelectorAll('button')) b.onclick = () => tool(current_tool === b.dataset.tool ? null : b.dataset.tool);
+  $('fit').onclick = () => network.fit({ animation: true });
+  $('lock').onclick = () => { forget(); location.reload(); };
+  $('search').addEventListener('input', () => search($('search').value.trim().toLowerCase()));
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') { tool(null); $('search').value = ''; clear(); }
+    if (e.key === '/' && !document.activeElement?.matches('input, textarea, select')) { e.preventDefault(); $('search').focus(); }
+  });
+  // anything changed elsewhere shows up when coming back to the tab
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) return;
+    try {
+      const next = (await Promise.all(github.files.map((_, f) => read_file(f)))).map(file => file.text);
+      if (next.some((t, f) => t !== texts[f])) apply(next);
+    } catch {}
+  });
+};
+
+const wire_network = () => {
+  network.on('click', p => {
+    if (current_tool) return;
+    if (p.nodes[0]) return select(p.nodes[0]);
+    const edge = p.edges[0] && edges.get(p.edges[0]);
+    if (edge && edge.kind === 'block') return select_edge(edge);
+    clear();
+  });
+  network.once('stabilizationIterationsDone', () => network.fit());
+  network.on('afterDrawing', paint);
+  network.on('hoverNode', e => { hovered = e.node; network.redraw(); });
+  network.on('blurNode', () => { hovered = null; network.redraw(); });
+};
+
+// every task drawn by hand on top of vis: its category fill, one slice per category starting at
+// the top, and its status ring around it
+const paint = ctx => {
+  // getPositions rounds to whole units, which leaves drawings visibly off their nodes when zoomed
+  // in, so this reads the exact spot vis keeps each node at
+  const at = network.body.nodes;
+  for (const it of Object.values(items)) {
+    const p = at[it.key];
+    if (it.status === 'category' || !p || !shown(it.key)) continue;
+    const r = radius[it.key], look = rings[it.key];
+    const colors = it.categories.length ? it.categories.map(c => tint[c]) : ['#b8b4ac'];
+    const step = 2 * Math.PI / colors.length;
+    const alpha = dim(it.key) ? 0.12 : 1;
+    // a solid disc first, so edges meeting in the middle dont show through
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+    ctx.fillStyle = '#fbfaf7';
+    ctx.fill();
+    ctx.globalAlpha = alpha * (faded(it) ? 0.35 : 0.9);
+    colors.forEach((color, n) => {
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, r, -Math.PI / 2 + n * step, -Math.PI / 2 + (n + 1) * step);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    });
+    // the ring on the same circle, so it always lines up with the fill
+    const chosen = selected === it.key;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
+    ctx.setLineDash(it.status === 'later' ? [3, 3] : []);
+    ctx.lineWidth = chosen ? Math.max(look.width, 3.5) : look.width;
+    ctx.strokeStyle = chosen ? '#c0504d' : hovered === it.key ? '#1d1d1b' : look.border;
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+};
+
+// the panel
+
+let current = () => render_home();
+
+const when = date => {
+  if (!date) return '';
+  const d = Math.round((new Date(date + 'T00:00') - new Date(new Date().toDateString())) / 864e5);
+  const day = new Date(date + 'T00:00').toLocaleDateString('en', { month: 'short', day: 'numeric' }).toLowerCase();
+  return d < 0 ? `${day}, ${-d}d late` : d === 0 ? `${day}, today` : `${day}, in ${d}d`;
+};
+const late = it => it.deadline && !['done', 'later'].includes(it.status) && new Date(it.deadline + 'T00:00') < new Date(new Date().toDateString());
+// goals.zig says waiting on something, the page calls everything that holds a task up a block
+const status_name = status => status === 'waiting on something' ? 'blocked' : status;
+const status_class = { 'can do now': 's-now', 'whole goal': 's-goal', 'done': 's-done', 'later': 's-later' };
+const rank = key => ({ A: 0, B: 1, C: 2 })[items[key].priority] ?? 3;
+const by_urgency = (a, b) => rank(a) - rank(b) || (items[a].deadline || '9999').localeCompare(items[b].deadline || '9999');
+
+const item_list = keys => (ks => ks.length ? `<ul>${ks.map(k => `<li><button data-go="${esc(k)}">
+  <span>${items[k].priority ? `<span class="pri">${items[k].priority}</span> ` : ''}${esc(items[k].title)}</span>
+  <span class="when">${items[k].status === 'done' ? 'done' : when(items[k].deadline)}</span></button></li>`).join('')}</ul>` : '<p class="empty">nothing</p>')(keys.filter(shown));
+
+const panel = html => {
+  $('panel').innerHTML = html;
+  for (const b of $('panel').querySelectorAll('[data-go]')) b.onclick = () => { select(b.dataset.go); on_graph(b.dataset.go) && network.focus(b.dataset.go, { scale: 1.1, animation: true }); };
+};
+
+const light = keys => { lit = keys && new Set(keys); render(); };
+
+const render_home = () => {
+  current = render_home;
+  const all = Object.keys(items);
+  if (mode === 'done') return panel(`<h2>done</h2>${item_list(all.filter(k => items[k].status === 'done'))}`);
+  const overdue = all.filter(k => late(items[k])).sort(by_urgency);
+  panel(`<h2>can do now</h2>${item_list(all.filter(k => items[k].status === 'can do now').sort(by_urgency))}
+    ${overdue.length ? `<h3>past their deadline</h3>${item_list(overdue)}` : ''}
+    <h3>colors</h3><div class="legend">
+      <div>${Object.keys(tint).map(k => `<span class="chip"><span class="dot" style="background:${tint[k]}"></span>${esc(items[k].title)}</span>`).join(' ')}</div>
+      <div>the fill is a task's categories, split when it is in more than one. the ring is its status:</div>
+      <div><span class="ring" style="border:3px solid ${ring['can do now'].border}"></span>can do now <span class="ring" style="border:3px solid ${ring['whole goal'].border}; margin-left:8px"></span>whole goal
+        <span class="ring" style="border:1.5px solid ${ring['waiting on something'].border}; margin-left:8px"></span>blocked <span class="ring" style="border:1.5px dashed ${ring.later.border}; margin-left:8px"></span>later, faded when done</div>
+    </div>
+    <h3>how to use</h3><p class="empty">click a task to see and edit it. add puts a new task wherever you click, link drags from a task to the one it blocks, and move drags a task onto its new parent. / searches, esc comes back here</p>`);
+};
+
+const clear = () => { selected = null; network?.unselectAll(); if (lit) light(null); render_home(); };
+
+const search = q => {
+  if (!q) return clear();
+  current = () => search(q);
+  const hits = Object.keys(items).filter(shown).filter(k => (items[k].title + ' ' + items[k].body).toLowerCase().includes(q)).sort(by_urgency);
+  light(hits);
+  panel(`<h2>${hits.length} match${hits.length === 1 ? '' : 'es'}</h2>${item_list(hits)}`);
+};
+
+const select = key => {
+  if (!items[key]) return render_home();
+  selected = key;
+  current = () => select(selected);
+  const it = items[key];
+  const waits = blocked_by(it);
+  light([key, ...it.children, ...it.unblocks, ...waits, ...ancestors(key)]);
+  on_graph(key) ? network.selectNodes([key]) : network.unselectAll();
+  const category = it.status === 'category';
+  panel(`<h2>${esc(it.title)}</h2>
+    <div class="path">${it.hub ? `everything in ${esc(file_name(it.file))}` : `${it.file ? esc(github.files[it.file].name) + ': ' : ''}${esc(it.path || (category ? 'category' : it.category))}`}</div>
+    ${category ? '' : `<div class="meta">
+      <span class="chip ${status_class[it.status] || ''}">${status_name(it.status)}</span>
+      ${it.categories.map(c => `<span class="chip"><span class="dot" style="background:${tint[c]}"></span>${esc(items[c].title)}</span>`).join('')}
+      ${it.priority ? `<span class="chip">priority ${it.priority}</span>` : ''}
+      ${it.deadline && it.status !== 'done' ? `<span class="chip ${late(it) ? 'late' : ''}">${when(it.deadline)}</span>` : ''}
+    </div>`}
+    ${editor(it)}
+    ${category ? '' : `<h3>blocked by</h3>${link_list(waits, 'by')}
+    <h3>blocks</h3>${link_list(it.unblocks, 'blocks')}`}
+    ${it.children.length ? `<h3>inside it</h3>${item_list([...it.children].sort(by_urgency))}` : ''}
+    ${it.parent ? `<h3>part of</h3>${item_list([it.parent])}
+      ${category ? '' : `<form class="row pick" data-pick="parent"><input name="pick" list="parents" placeholder="move it under another heading" autocomplete="off"><button>move</button></form>`}` : ''}
+    <datalist id="tasks">${Object.values(items).filter(o => o.status !== 'category' && o.key !== key && o.file === it.file).map(o => `<option value="${esc(label(o.key))}">`).join('')}</datalist>
+    <datalist id="parents">${Object.values(items).filter(o => !o.hub && o.key !== key && !ancestors(o.key).includes(key) && o.file === it.file).map(o => `<option value="${esc(label(o.key))}">`).join('')}</datalist>
+    ${category ? '' : `<div class="actions"><button type="button" data-act="delete" class="danger">delete</button></div>`}`);
+  wire_editor(key);
+  wire_links(key);
+};
+
+// the tasks on one side of the blocks, each removable, with a picker to add another
+const link_list = (keys, side) => `${keys.length ? `<ul>${keys.map(k => `<li class="link"><button data-go="${esc(k)}">
+    <span>${items[k].priority ? `<span class="pri">${items[k].priority}</span> ` : ''}${esc(items[k].title)}</span>
+    <span class="when">${items[k].status === 'done' ? 'done' : when(items[k].deadline)}</span></button><button type="button" class="x" data-unlink="${esc(k)}" data-side="${side}" title="remove">&times;</button></li>`).join('')}</ul>` : '<p class="empty">nothing</p>'}
+  <form class="row pick" data-pick="${side}"><input name="pick" list="tasks" placeholder="${side === 'by' ? 'add a task that blocks this' : 'add a task this blocks'}" autocomplete="off"><button>add</button></form>`;
+
+const wire_links = key => {
+  const p = $('panel');
+  for (const b of p.querySelectorAll('[data-unlink]')) b.onclick = () => {
+    const other = b.dataset.unlink;
+    b.dataset.side === 'by' ? unlink(other, key, () => select(selected)) : unlink(key, other, () => select(selected));
+  };
+  for (const f of p.querySelectorAll('form.pick')) f.onsubmit = e => {
+    e.preventDefault();
+    const other = by_label(f.elements.pick.value.trim());
+    if (!other) return flash('pick one from the list, it fills in as you type');
+    if (f.dataset.pick === 'parent') return move(key, other);
+    f.dataset.pick === 'by' ? link(other, key) : link(key, other);
+  };
+};
+
+const select_edge = edge => {
+  current = () => items[edge.from] && items[edge.to] ? select_edge(edge) : clear();
+  light([edge.from, edge.to]);
+  panel(`<h2>block</h2><p>${esc(items[edge.from].title)} blocks ${esc(items[edge.to].title)}</p>
+    ${item_list([edge.from, edge.to])}
+    <div class="actions"><button type="button" data-act="unlink" class="danger">remove it</button></div>`);
+  $('panel').querySelector('[data-act=unlink]').onclick = () => unlink(edge.from, edge.to);
+};
+
+// where add was clicked, asking what the new task is and which heading it goes in
+const new_task_form = at => {
+  current = () => new_task_form(at);
+  const choices = Object.values(items).filter(it => it.status !== 'done' && !it.hub).sort((a, b) => a.file - b.file || a.full.localeCompare(b.full));
+  const fallback = selected && items[selected] ? selected : choices[0]?.key;
+  panel(`<h2>new task</h2><form class="new">
+    <input name="title" placeholder="what is it" autocomplete="off" required>
+    <label class="path">inside</label>
+    <select name="parent">${choices.map(it => `<option value="${esc(it.key)}" ${it.key === fallback ? 'selected' : ''}>${esc(label(it.key))}</option>`).join('')}</select>
+    <div class="row"><button>add</button><button type="button" data-act="cancel">cancel</button></div></form>`);
+  const form = $('panel').querySelector('form');
+  form.elements.title.focus();
+  form.onsubmit = e => { e.preventDefault(); const title = one_line(form.elements.title.value); if (title) add(form.elements.parent.value, title, at); };
+  form.querySelector('[data-act=cancel]').onclick = clear;
+};
+
+const one_line = s => s.replace(/\s+/g, ' ').trim();
+
+const editor = it => {
+  if (it.hub) return '';
+  const add_form = `<form class="add" data-act="add"><input name="title" placeholder="add a task inside" autocomplete="off" required><button>add</button></form>`;
+  if (it.status === 'category') return add_form;
+  const seg = (field, choices, value) => `<div class="seg" data-field="${field}">${choices.map(([v, label]) =>
+    `<button type="button" data-value="${v}" aria-pressed="${v === value}">${label}</button>`).join('')}</div>`;
+  return `<div class="edit">
+    <label>state</label>${seg('state', states_of(it.file).map(s => [s, s.toLowerCase()]), it.state.toUpperCase())}
+    <label>priority</label>${seg('priority', [['', 'none'], ['A', 'A'], ['B', 'B'], ['C', 'C']], it.priority)}
+    <label>deadline</label><div class="row"><input type="date" name="deadline" value="${it.deadline}"><button type="button" data-act="no-deadline">clear</button></div>
+    <label>title</label><form class="row" data-act="rename"><input name="title" value="${esc(it.title)}" required><button>rename</button></form>
+    <label>notes</label><form data-act="body"><textarea name="body" rows="4">${esc(it.body)}</textarea><button>save notes</button></form>
+  </div>${add_form}`;
+};
+
+const wire_editor = key => {
+  const p = $('panel'), it = items[key];
+  for (const seg of p.querySelectorAll('.seg')) for (const b of seg.querySelectorAll('button')) b.onclick = () => {
+    const v = b.dataset.value;
+    if (seg.dataset.field === 'state') save(file_of(key), `mark ${name(key)} ${v.toLowerCase()}${page}`, with_id(key, t => set_heading(t, { state: v })));
+    else save(file_of(key), `give ${name(key)} ${v ? 'priority ' + v : 'no priority'}${page}`, with_id(key, t => set_heading(t, { priority: v })));
+  };
+  const deadline = date => save(file_of(key), `${date ? `set the deadline of ${name(key)} to ${date}` : `clear the deadline of ${name(key)}`}${page}`, with_id(key, t => set_deadline(t, date)));
+  p.querySelector('[name=deadline]')?.addEventListener('change', e => e.target.value && deadline(e.target.value));
+  p.querySelector('[data-act=no-deadline]')?.addEventListener('click', () => deadline(''));
+  const form = (act, run) => p.querySelector(`[data-act=${act}]`)?.addEventListener('submit', e => { e.preventDefault(); run(e.target); });
+  form('rename', f => {
+    const title = one_line(f.elements.title.value);
+    if (title && title !== it.title) save(file_of(key), `rename ${name(key)} to "${title}"${page}`, with_id(key, t => set_heading(t, { title })));
+  });
+  form('body', f => save(file_of(key), `edit the notes on ${name(key)}${page}`, with_id(key, t => set_body(t, f.elements.body.value))));
+  form('add', f => { const title = one_line(f.elements.title.value); if (title) add(key, title); });
+  p.querySelector('[data-act=delete]')?.addEventListener('click', () => remove(key));
+};
+
+start();
+</script>
+</body>
+</html>
